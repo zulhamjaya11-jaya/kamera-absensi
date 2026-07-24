@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Kamera Absensi</title>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#07111f;color:#fff;min-height:100vh;display:flex;flex-direction:column}.top{padding:14px 16px;background:#0f172a;display:flex;align-items:center;justify-content:space-between;gap:12px}.top h1{font-size:18px;margin:0}.close{border:0;background:#ef4444;color:#fff;border-radius:10px;padding:10px 15px;font-weight:800}.wrap{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:14px;gap:12px}.videoWrap{position:relative;width:min(100%,760px);border-radius:16px;overflow:hidden;background:#000;box-shadow:0 12px 40px rgba(0,0,0,.35)}video{display:block;width:100%;max-height:72vh;object-fit:cover;min-height:260px}.guide{position:absolute;inset:14%;border:3px solid #22c55e;border-radius:16px;box-shadow:0 0 0 9999px rgba(0,0,0,.24)}.status{width:min(100%,760px);padding:12px 14px;border-radius:11px;background:#172033;color:#dbeafe;text-align:center;font-size:14px;white-space:pre-line}.actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}.btn{border:0;border-radius:11px;padding:12px 18px;font-size:15px;font-weight:800;cursor:pointer}.primary{background:#2563eb;color:#fff}.light{background:#fff;color:#0f172a}.warn{background:#f59e0b;color:#fff}canvas{display:none}.flash{position:absolute;inset:0;display:grid;place-items:center;background:rgba(16,185,129,.88);font-size:34px;font-weight:900;opacity:0;pointer-events:none}.flash.on{animation:blink .55s ease}@keyframes blink{0%{opacity:0}25%{opacity:1}70%{opacity:1}100%{opacity:0}}
+</style>
+</head>
+<body>
+<div class="top"><h1 id="title">Kamera Absensi</h1><button class="close" onclick="shutdown()">Tutup</button></div>
+<div class="wrap">
+  <div class="videoWrap"><video id="video" autoplay muted playsinline></video><div id="guide" class="guide"></div><div id="flash" class="flash">✓ Tersimpan</div></div>
+  <div id="status" class="status">Meminta izin kamera…</div>
+  <div class="actions">
+    <button id="captureBtn" class="btn primary" onclick="takePhoto()">📷 Ambil Foto</button>
+    <button class="btn light" onclick="switchCamera()">🔄 Ganti Kamera</button>
+    <button class="btn warn" onclick="retryCamera()">↻ Coba Lagi</button>
+  </div>
+  <canvas id="canvas"></canvas>
+</div>
+<script>
+const qs=new URLSearchParams(location.search);
+const MODE=qs.get('mode')==='photo'?'photo':'qr';
+const TOKEN=qs.get('token')||'';
+const video=document.getElementById('video'), canvas=document.getElementById('canvas'), statusEl=document.getElementById('status');
+const guide=document.getElementById('guide'), captureBtn=document.getElementById('captureBtn'), title=document.getElementById('title'), flash=document.getElementById('flash');
+let stream=null,facing=MODE==='qr'?'environment':'user',scanning=false,detector=null,lastCode='',lastAt=0;
+title.textContent=MODE==='qr'?'Scanner QR Absensi':'Kamera Bukti Kehadiran';
+guide.style.display=MODE==='qr'?'block':'none';captureBtn.style.display=MODE==='photo'?'inline-block':'none';
+function status(t){statusEl.textContent=t}
+function blinkSaved(){flash.classList.remove('on');void flash.offsetWidth;flash.classList.add('on');status('✓ Tersimpan — arahkan ke QR siswa berikutnya.')}
+function resumeScan(){if(MODE!=='qr'||!stream)return;scanning=true;status('Arahkan kamera ke QR siswa berikutnya.');scanLoop()}
+window.addEventListener('message',function(event){const d=event&&event.data;if(!d||d.source!=='absensi-main-app'||d.token!==TOKEN)return;if(d.type==='resume-scan')resumeScan()});
+function send(data){
+  const payload=Object.assign({source:'absensi-camera-bridge',token:TOKEN},data);
+  if(window.opener&&!window.opener.closed){window.opener.postMessage(payload,'*');return true}
+  status('Jendela aplikasi utama tidak terhubung. Tutup halaman ini lalu buka kamera kembali dari aplikasi.');return false
+}
+async function stop(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}video.srcObject=null}
+async function boot(){
+  try{
+    await stop();scanning=false;
+    if(!window.isSecureContext)throw new Error('Halaman kamera harus menggunakan HTTPS.');
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('Browser tidak mendukung akses kamera.');
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:720}}});
+    video.srcObject=stream;await video.play();
+    status(MODE==='qr'?'Arahkan kamera ke QR siswa.':'Kamera aktif. Atur posisi lalu tekan Ambil Foto.');
+    send({type:'ready'});
+    if(MODE==='qr'){scanning=true;scanLoop()}
+  }catch(e){
+    const name=e&&e.name?e.name:'';let detail=e&&e.message?e.message:String(e);
+    if(name==='NotAllowedError')detail='Izin kamera ditolak. Klik ikon kamera/kunci pada address bar halaman ini, pilih Izinkan, lalu tekan Coba Lagi.';
+    else if(name==='NotFoundError')detail='Kamera tidak ditemukan pada perangkat.';
+    else if(name==='NotReadableError')detail='Kamera sedang digunakan aplikasi lain. Tutup Zoom/Meet/WhatsApp Desktop lalu coba lagi.';
+    status(detail);send({type:'error',error:detail});
+  }
+}
+async function retryCamera(){await boot()}
+async function switchCamera(){facing=facing==='environment'?'user':'environment';await boot()}
+function takePhoto(){if(!video.videoWidth){status('Pratinjau kamera belum siap.');return}canvas.width=video.videoWidth;canvas.height=video.videoHeight;canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);if(send({type:'photo',dataUrl:canvas.toDataURL('image/jpeg',.72)}))shutdown()}
+async function scanLoop(){
+  if(!scanning||!stream)return;
+  try{
+    if(video.readyState>=2&&video.videoWidth){
+      canvas.width=video.videoWidth;canvas.height=video.videoHeight;const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(video,0,0,canvas.width,canvas.height);
+      if('BarcodeDetector'in window){
+        try{if(!detector)detector=new BarcodeDetector({formats:['qr_code']});const codes=await detector.detect(canvas);if(codes&&codes[0]&&codes[0].rawValue){const code=String(codes[0].rawValue);const now=Date.now();if(code===lastCode&&now-lastAt<2500){setTimeout(scanLoop,250);return}lastCode=code;lastAt=now;scanning=false;blinkSaved();send({type:'qr',text:code});setTimeout(resumeScan,1500);return}}catch(_){ }
+      }
+      const img=ctx.getImageData(0,0,canvas.width,canvas.height);const q=window.jsQR?jsQR(img.data,img.width,img.height,{inversionAttempts:'attemptBoth'}):null;if(q&&q.data){const code=String(q.data);const now=Date.now();if(code===lastCode&&now-lastAt<2500){setTimeout(scanLoop,250);return}lastCode=code;lastAt=now;scanning=false;blinkSaved();send({type:'qr',text:code});setTimeout(resumeScan,1500);return}
+    }
+  }catch(_){ }
+  setTimeout(scanLoop,220);
+}
+async function shutdown(){scanning=false;await stop();window.close()}
+window.addEventListener('beforeunload',stop);boot();
+</script>
+</body>
+</html>

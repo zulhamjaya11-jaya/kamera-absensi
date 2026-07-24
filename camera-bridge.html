@@ -25,19 +25,46 @@
 const qs=new URLSearchParams(location.search);
 const MODE=qs.get('mode')==='photo'?'photo':'qr';
 const TOKEN=qs.get('token')||'';
+const CALLBACK=qs.get('callback')||'';
 const video=document.getElementById('video'), canvas=document.getElementById('canvas'), statusEl=document.getElementById('status');
 const guide=document.getElementById('guide'), captureBtn=document.getElementById('captureBtn'), title=document.getElementById('title'), flash=document.getElementById('flash');
 let stream=null,facing=MODE==='qr'?'environment':'user',scanning=false,detector=null,lastCode='',lastAt=0;
 title.textContent=MODE==='qr'?'Scanner QR Absensi':'Kamera Bukti Kehadiran';
 guide.style.display=MODE==='qr'?'block':'none';captureBtn.style.display=MODE==='photo'?'inline-block':'none';
 function status(t){statusEl.textContent=t}
-function blinkSaved(){flash.classList.remove('on');void flash.offsetWidth;flash.classList.add('on');status('✓ Tersimpan — arahkan ke QR siswa berikutnya.')}
+function blinkSaved(){flash.textContent='✓ QR Terbaca';flash.classList.remove('on');void flash.offsetWidth;flash.classList.add('on');status('QR terbaca dan sedang disimpan. Arahkan ke QR berikutnya setelah jeda singkat.')}
 function resumeScan(){if(MODE!=='qr'||!stream)return;scanning=true;status('Arahkan kamera ke QR siswa berikutnya.');scanLoop()}
 window.addEventListener('message',function(event){const d=event&&event.data;if(!d||d.source!=='absensi-main-app'||d.token!==TOKEN)return;if(d.type==='resume-scan')resumeScan()});
 function send(data){
   const payload=Object.assign({source:'absensi-camera-bridge',token:TOKEN},data);
-  if(window.opener&&!window.opener.closed){window.opener.postMessage(payload,'*');return true}
-  status('Jendela aplikasi utama tidak terhubung. Tutup halaman ini lalu buka kamera kembali dari aplikasi.');return false
+  let delivered=false;
+
+  // Jalur 1: langsung ke jendela aplikasi.
+  try{
+    if(window.opener&&!window.opener.closed){
+      window.opener.postMessage(payload,'*');
+      delivered=true;
+    }
+  }catch(_){}
+
+  // Jalur 2: simpan ke Cache Apps Script. Jalur ini lebih stabil di Chrome Android.
+  if(CALLBACK && (data.type==='qr'||data.type==='ready'||data.type==='error')){
+    try{
+      const u=new URL(CALLBACK);
+      u.searchParams.set('page','camera-result');
+      u.searchParams.set('token',TOKEN);
+      u.searchParams.set('type',data.type||'');
+      if(data.text)u.searchParams.set('text',String(data.text));
+      if(data.error)u.searchParams.set('error',String(data.error));
+      fetch(u.toString(),{method:'GET',mode:'no-cors',cache:'no-store',keepalive:true}).catch(()=>{});
+      delivered=true;
+    }catch(_){}
+  }
+
+  if(!delivered){
+    status('Aplikasi utama belum terhubung. Biarkan halaman aplikasi tetap terbuka lalu coba scan lagi.');
+  }
+  return delivered;
 }
 async function stop(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}video.srcObject=null}
 async function boot(){
